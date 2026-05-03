@@ -1,0 +1,742 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Analizador S&P 500 · Sobrevaloración</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+<style>
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+:root {
+  --bg: #ffffff; --bg-sec: #f5f5f2; --bg-ter: #ebebea;
+  --text: #1a1a1a; --text-sec: #6b6b68; --text-ter: #9e9e9b;
+  --border: rgba(0,0,0,0.12); --border-sec: rgba(0,0,0,0.22);
+  --accent: #378ADD;
+  --radius-md: 8px; --radius-lg: 12px;
+  --font: system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1c1c1a; --bg-sec: #252523; --bg-ter: #2e2e2b;
+    --text: #f0ede8; --text-sec: #a8a59e; --text-ter: #6e6b65;
+    --border: rgba(255,255,255,0.1); --border-sec: rgba(255,255,255,0.18);
+  }
+}
+
+body { font-family: var(--font); background: var(--bg-ter); color: var(--text); min-height: 100vh; padding: 2rem 1rem; }
+.container { max-width: 1100px; margin: 0 auto; }
+
+/* Header */
+.header {
+  background: var(--bg); border: 0.5px solid var(--border);
+  border-radius: var(--radius-lg); padding: 1.25rem 1.5rem;
+  margin-bottom: 1.25rem;
+  display: flex; flex-wrap: wrap; gap: 1rem; align-items: flex-start; justify-content: space-between;
+}
+.header-left .title { font-size: 20px; font-weight: 600; }
+.header-left .sub { font-size: 13px; color: var(--text-sec); margin-top: 3px; }
+
+/* Date control */
+.date-control {
+  display: flex; flex-direction: column; align-items: flex-end; gap: 6px;
+}
+.date-control label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-sec); }
+.date-input-wrap { display: flex; align-items: center; gap: 8px; }
+.date-input-wrap input[type="date"] {
+  padding: 7px 12px; border-radius: var(--radius-md);
+  border: 0.5px solid var(--border-sec);
+  background: var(--bg-sec); color: var(--text);
+  font-size: 14px; font-family: var(--font);
+  cursor: pointer;
+}
+.date-input-wrap input[type="date"]:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.date-hint { font-size: 11px; color: var(--text-ter); text-align: right; }
+
+/* Ticker tabs */
+.ticker-tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 1.25rem; }
+.tab {
+  padding: 8px 22px; border-radius: 20px; font-size: 13px; font-weight: 600;
+  cursor: pointer; border: 0.5px solid var(--border-sec);
+  background: var(--bg); color: var(--text-sec);
+  transition: all 0.15s; user-select: none;
+}
+.tab.active { background: var(--text); color: var(--bg); border-color: var(--text); }
+.tab:hover:not(.active) { background: var(--bg-sec); }
+
+/* Verdict banner */
+.verdict-banner {
+  display: flex; align-items: center; justify-content: space-between;
+  flex-wrap: wrap; gap: 10px;
+  padding: 14px 18px;
+  border-radius: var(--radius-lg);
+  margin-bottom: 1.25rem;
+  border: 0.5px solid transparent;
+  transition: all 0.3s;
+}
+.verdict-banner.over { background: #FCEBEB; border-color: #E8A0A0; }
+.verdict-banner.ok  { background: #EAF3DE; border-color: #A0CC72; }
+@media (prefers-color-scheme: dark) {
+  .verdict-banner.over { background: #401010; border-color: #7A2020; }
+  .verdict-banner.ok  { background: #112800; border-color: #3A6010; }
+}
+.verdict-main { font-size: 16px; font-weight: 600; }
+.verdict-banner.over .verdict-main { color: #A32D2D; }
+.verdict-banner.ok  .verdict-main { color: #3B6D11; }
+@media (prefers-color-scheme: dark) {
+  .verdict-banner.over .verdict-main { color: #F7C1C1; }
+  .verdict-banner.ok  .verdict-main  { color: #C0DD97; }
+}
+.verdict-detail { font-size: 13px; margin-top: 3px; }
+.verdict-banner.over .verdict-detail { color: #C04040; }
+.verdict-banner.ok  .verdict-detail  { color: #527A20; }
+@media (prefers-color-scheme: dark) {
+  .verdict-banner.over .verdict-detail { color: #E08080; }
+  .verdict-banner.ok  .verdict-detail  { color: #96C060; }
+}
+.verdict-prob { font-size: 28px; font-weight: 700; }
+.verdict-prob-label { font-size: 11px; color: var(--text-sec); text-align: right; }
+
+/* Grid */
+.grid-4 { display: grid; grid-template-columns: repeat(4,1fr); gap: 10px; margin-bottom: 1.25rem; }
+.grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 1.25rem; margin-bottom: 1.25rem; }
+@media (max-width: 750px) {
+  .grid-4 { grid-template-columns: repeat(2,1fr); }
+  .grid-2 { grid-template-columns: 1fr; }
+}
+
+/* Cards */
+.card { background: var(--bg); border: 0.5px solid var(--border); border-radius: var(--radius-lg); padding: 1.25rem 1.5rem; }
+.section-label { font-size: 11px; font-weight: 600; color: var(--text-sec); text-transform: uppercase; letter-spacing: 0.07em; margin-bottom: 0.75rem; }
+
+.metric-card { background: var(--bg-sec); border-radius: var(--radius-md); padding: 1rem; }
+.metric-label { font-size: 11px; color: var(--text-sec); margin-bottom: 4px; font-weight: 500; text-transform: uppercase; letter-spacing: 0.04em; }
+.metric-value { font-size: 21px; font-weight: 600; color: var(--text); }
+.metric-sub { font-size: 11px; color: var(--text-ter); margin-top: 2px; }
+.metric-delta { font-size: 12px; font-weight: 600; }
+.delta-pos { color: #3B6D11; } .delta-neg { color: #A32D2D; }
+@media (prefers-color-scheme: dark) {
+  .delta-pos { color: #C0DD97; } .delta-neg { color: #F7C1C1; }
+}
+
+.chart-wrap { position: relative; width: 100%; }
+.h300 { height: 300px; } .h210 { height: 210px; }
+
+/* Ratios */
+.ratio-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.ratio-item { padding: 10px 12px; background: var(--bg-sec); border-radius: var(--radius-md); }
+.ratio-name { font-size: 11px; color: var(--text-sec); margin-bottom: 3px; }
+.ratio-val  { font-size: 17px; font-weight: 600; color: var(--text); }
+.ratio-note { font-size: 10px; color: var(--text-ter); margin-top: 2px; }
+
+/* Sentiment */
+.legend-row { display: flex; gap: 16px; margin-top: 10px; font-size: 12px; color: var(--text-sec); flex-wrap: wrap; }
+.legend-dot { width: 10px; height: 10px; border-radius: 2px; display: inline-block; margin-right: 4px; vertical-align: middle; }
+
+/* Models */
+.model-row {
+  display: flex; align-items: center; justify-content: space-between;
+  flex-wrap: wrap; gap: 10px;
+  padding: 14px 0; border-bottom: 0.5px solid var(--border);
+}
+.model-row:last-of-type { border-bottom: none; }
+.model-name { font-size: 14px; font-weight: 600; color: var(--text); }
+.model-sub  { font-size: 12px; color: var(--text-sec); margin-top: 2px; }
+.model-badge { display: inline-block; margin-left: 8px; padding: 2px 10px; border-radius: 12px; font-size: 11px; font-weight: 600; }
+.badge-best { background: #E6F1FB; color: #185FA5; }
+.badge-mid  { background: #FAEEDA; color: #854F0B; }
+.badge-low  { background: #F1EFE8; color: #5F5E5A; }
+@media (prefers-color-scheme: dark) {
+  .badge-best { background: #042C53; color: #B5D4F4; }
+  .badge-mid  { background: #412402; color: #FAC775; }
+  .badge-low  { background: #2C2C2A; color: #D3D1C7; }
+}
+.metrics-row { display: grid; grid-template-columns: repeat(4,1fr); gap: 10px; }
+.mini-metric { text-align: center; }
+.mini-label { font-size: 11px; color: var(--text-sec); }
+.mini-val   { font-size: 15px; font-weight: 600; color: var(--text); }
+
+/* Probability bar */
+.prob-bar-wrap { margin-top: 6px; }
+.prob-bar-track { height: 6px; background: var(--bg-sec); border-radius: 3px; overflow: hidden; margin-top: 4px; }
+.prob-bar-fill  { height: 100%; border-radius: 3px; transition: width 0.5s ease; }
+
+/* ROC bars */
+.bar-row { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.bar-label { font-size: 12px; color: var(--text-sec); min-width: 110px; }
+.bar-track { flex: 1; height: 8px; background: var(--bg-sec); border-radius: 4px; overflow: hidden; }
+.bar-fill  { height: 100%; border-radius: 4px; }
+.bar-val   { font-size: 12px; color: var(--text); min-width: 40px; text-align: right; font-weight: 600; }
+
+.footer-note { font-size: 11px; color: var(--text-ter); padding-top: 1rem; border-top: 0.5px solid var(--border); line-height: 1.6; margin-top: 0.5rem; }
+
+/* Timeline indicator on chart */
+.date-marker-label { font-size: 11px; }
+
+/* ── Date Slider ─────────────────────────────────────── */
+.date-row {
+  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+}
+.slider-wrap {
+  display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 180px;
+}
+.slider-labels {
+  display: flex; justify-content: space-between;
+  font-size: 10px; color: var(--text-ter); padding: 0 2px;
+}
+input[type="range"] {
+  -webkit-appearance: none; appearance: none;
+  width: 100%; height: 4px;
+  background: var(--bg-ter);
+  border-radius: 2px; outline: none; cursor: pointer;
+  accent-color: var(--accent);
+}
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none;
+  width: 16px; height: 16px; border-radius: 50%;
+  background: var(--accent); cursor: pointer;
+  box-shadow: 0 1px 4px rgba(0,0,0,0.2);
+  transition: transform 0.1s;
+}
+input[type="range"]::-webkit-slider-thumb:hover { transform: scale(1.2); }
+input[type="range"]::-moz-range-thumb {
+  width: 16px; height: 16px; border-radius: 50%;
+  background: var(--accent); cursor: pointer; border: none;
+}
+
+</style>
+</head>
+<body>
+<div class="container">
+
+<!-- Header -->
+<div class="header">
+  <div class="header-left">
+    <div class="title">Analizador de Sobrevaloración · S&P 500</div>
+    <div class="sub">Análisis fundamental, sentimiento y modelos predictivos · 2020–2025</div>
+  </div>
+  <div class="date-control" style="flex:1; min-width:260px;">
+    <label for="datePicker">Fecha de análisis</label>
+    <div class="date-row">
+      <input type="date" id="datePicker" min="2020-01-01" max="2025-03-31" value="2024-06-30" onchange="onDateFromPicker()">
+      <div class="slider-wrap">
+        <input type="range" id="dateSlider" min="0" max="1916" step="1" value="1643" oninput="onDateFromSlider(this.value)">
+        <div class="slider-labels"><span>Ene 2020</span><span>Mar 2025</span></div>
+      </div>
+    </div>
+    <div class="date-hint" id="date-hint">Los ratios y el veredicto reflejan ese momento exacto</div>
+  </div>
+</div>
+
+<!-- Ticker tabs -->
+<div class="ticker-tabs">
+  <div class="tab active" onclick="selectTicker('AAPL',this)">AAPL</div>
+  <div class="tab" onclick="selectTicker('MSFT',this)">MSFT</div>
+  <div class="tab" onclick="selectTicker('AMZN',this)">AMZN</div>
+  <div class="tab" onclick="selectTicker('GOOGL',this)">GOOGL</div>
+  <div class="tab" onclick="selectTicker('NVDA',this)">NVDA</div>
+</div>
+
+<!-- Verdict banner -->
+<div class="verdict-banner" id="verdict-banner">
+  <div>
+    <div class="verdict-main" id="verdict-main"></div>
+    <div class="verdict-detail" id="verdict-detail"></div>
+  </div>
+  <div style="text-align:right;">
+    <div class="verdict-prob" id="verdict-prob"></div>
+    <div class="verdict-prob-label">Prob. sobrevaloración<br>(XGBoost)</div>
+  </div>
+</div>
+
+<!-- Summary -->
+<div class="grid-4" id="summary-cards"></div>
+
+<!-- Price + Ratios -->
+<div class="grid-2">
+  <div class="card">
+    <div class="section-label">Histórico de precios · Línea vertical = fecha seleccionada</div>
+    <div class="chart-wrap h300"><canvas id="priceChart"></canvas></div>
+  </div>
+  <div class="card">
+    <div class="section-label">Ratios fundamentales en la fecha seleccionada</div>
+    <div class="ratio-grid" id="ratio-grid"></div>
+  </div>
+</div>
+
+<!-- Sentiment -->
+<div class="grid-2">
+  <div class="card">
+    <div class="section-label">Sentimiento de noticias acumulado hasta la fecha</div>
+    <div class="chart-wrap h210"><canvas id="sentChart"></canvas></div>
+    <div class="legend-row" id="sent-legend"></div>
+  </div>
+  <div class="card">
+    <div class="section-label">Score VADER por año (hasta la fecha seleccionada)</div>
+    <div class="chart-wrap h210"><canvas id="vaderChart"></canvas></div>
+  </div>
+</div>
+
+<!-- Models -->
+<div class="card" style="margin-bottom:1.25rem;">
+  <div class="section-label" style="margin-bottom:0.5rem;">Resultados de los modelos predictivos · Probabilidad en la fecha seleccionada</div>
+  <p style="font-size:12px;color:var(--text-sec);margin-bottom:1rem;line-height:1.6;">
+    Modelos entrenados con TimeSeriesSplit (5 folds) sobre señales de mercado, fundamentales y sentimiento. Umbral: caída >12% en ventana de 90–180 días. Dataset test: n=776.
+  </p>
+
+  <div id="model-rows"></div>
+
+  <div style="margin-top:1.25rem;">
+    <div class="section-label">ROC-AUC global (sobre todo el período)</div>
+    <div class="bar-row">
+      <div class="bar-label">XGBoost</div>
+      <div class="bar-track"><div class="bar-fill" style="width:64.3%;background:#378ADD;"></div></div>
+      <div class="bar-val">0.643</div>
+    </div>
+    <div class="bar-row">
+      <div class="bar-label">Reg. Logística</div>
+      <div class="bar-track"><div class="bar-fill" style="width:58.1%;background:#EF9F27;"></div></div>
+      <div class="bar-val">0.581</div>
+    </div>
+    <div class="bar-row">
+      <div class="bar-label">Random Forest</div>
+      <div class="bar-track"><div class="bar-fill" style="width:50.4%;background:#888780;"></div></div>
+      <div class="bar-val">0.504</div>
+    </div>
+    <div class="bar-row">
+      <div class="bar-label" style="color:var(--text-ter);">Azar (baseline)</div>
+      <div class="bar-track"><div class="bar-fill" style="width:50%;background:rgba(128,128,128,0.3);"></div></div>
+      <div class="bar-val" style="color:var(--text-ter);">0.500</div>
+    </div>
+  </div>
+
+  <div class="footer-note">
+    Nota: Los datos de sentimiento incluyen titulares reales de Finnhub (1 año vista) complementados con noticias sintéticas generadas con IA bajo supervisión académica. Las probabilidades por fecha se interpolan a partir de los snapshots trimestrales del modelo. Los resultados de ROC-AUC son los exactos del notebook del TFG.
+  </div>
+</div>
+
+</div><!-- /container -->
+
+<script>
+// ─── DATA ──────────────────────────────────────────────────────────────────
+// Each ticker has quarterly snapshots: { date, price, pe, evEbitda, roe, debtEq, margin, revenue_growth, sent_pos, sent_neu, sent_neg, vader, xgb_prob, lr_prob, rf_prob, verdict }
+// Verdict rules: xgb_prob >= 0.55 → Sobrevalorada; 0.40–0.54 → Neutral; < 0.40 → Infravalorada
+
+const SNAPSHOTS = {
+  AAPL: [
+    { d:'2020-01-01', p:75,  pe:23.1, ev:18.2, roe:61,  debt:1.19, mg:21.3, rg:'+5.5%',  sp:38, sn:37, sg:25, vad:-0.02, xgb:0.35, lr:0.38, rf:0.41, info:'Previo al COVID. Valoración razonable.' },
+    { d:'2020-04-01', p:63,  pe:18.4, ev:14.1, roe:55,  debt:1.10, mg:20.1, rg:'+1.2%',  sp:30, sn:35, sg:35, vad:-0.06, xgb:0.28, lr:0.31, rf:0.37, info:'Mínimos COVID. Acción barata respecto histórico.' },
+    { d:'2020-07-01', p:92,  pe:28.7, ev:21.3, roe:73,  debt:1.25, mg:22.0, rg:'+11%',   sp:44, sn:33, sg:23, vad:0.08,  xgb:0.47, lr:0.44, rf:0.46, info:'Recuperación fuerte. Aparece primera señal de sobreprecio.' },
+    { d:'2020-10-01', p:115, pe:33.2, ev:25.0, roe:87,  debt:1.38, mg:23.1, rg:'+14%',   sp:42, sn:34, sg:24, vad:0.10,  xgb:0.52, lr:0.48, rf:0.48, info:'Split 4:1 completado. Valoración se estira.' },
+    { d:'2021-01-01', p:129, pe:35.1, ev:26.8, roe:95,  debt:1.45, mg:24.0, rg:'+21%',   sp:45, sn:33, sg:22, vad:0.08,  xgb:0.57, lr:0.51, rf:0.50, info:'Primer trimestre sobrevaloración clara según XGBoost.' },
+    { d:'2021-04-01', p:133, pe:30.2, ev:24.1, roe:103, debt:1.52, mg:25.7, rg:'+54%',   sp:47, sn:32, sg:21, vad:0.12,  xgb:0.60, lr:0.54, rf:0.51, info:'Trimestre récord. Beneficios suben pero precio también.' },
+    { d:'2021-07-01', p:144, pe:29.0, ev:23.5, roe:115, debt:1.58, mg:26.2, rg:'+36%',   sp:46, sn:33, sg:21, vad:0.11,  xgb:0.59, lr:0.53, rf:0.51, info:'Valoración moderadamente elevada. Crecimiento compensa.' },
+    { d:'2021-10-01', p:145, pe:27.8, ev:22.0, roe:125, debt:1.61, mg:25.3, rg:'+29%',   sp:44, sn:34, sg:22, vad:0.09,  xgb:0.56, lr:0.51, rf:0.50, info:'Beneficios crecen más rápido que el precio.' },
+    { d:'2022-01-01', p:177, pe:31.5, ev:25.1, roe:147, debt:1.73, mg:27.0, rg:'+11%',   sp:41, sn:35, sg:24, vad:0.05,  xgb:0.65, lr:0.58, rf:0.53, info:'Máximo histórico. Sobrevaloración alta, sentimiento se enfría.' },
+    { d:'2022-04-01', p:166, pe:27.3, ev:21.8, roe:138, debt:1.70, mg:26.0, rg:'+9%',    sp:38, sn:36, sg:26, vad:0.02,  xgb:0.60, lr:0.55, rf:0.51, info:'Corrección inicial. Todavía sobrevalorado.' },
+    { d:'2022-07-01', p:155, pe:24.5, ev:19.5, roe:129, debt:1.66, mg:25.2, rg:'+2%',    sp:35, sn:37, sg:28, vad:-0.04, xgb:0.53, lr:0.50, rf:0.49, info:'Corrección mercado. Zona neutral, modelo indeciso.' },
+    { d:'2022-10-01', p:138, pe:22.0, ev:17.2, roe:120, debt:1.60, mg:23.5, rg:'+8%',    sp:33, sn:38, sg:29, vad:-0.05, xgb:0.45, lr:0.46, rf:0.47, info:'Zona de valor. XGBoost ya no señala sobrevaloración.' },
+    { d:'2023-01-01', p:130, pe:21.1, ev:16.8, roe:116, debt:1.58, mg:22.8, rg:'+1%',    sp:36, sn:37, sg:27, vad:0.04,  xgb:0.43, lr:0.45, rf:0.46, info:'Mínimo del ciclo bajista. Buen punto de entrada histórico.' },
+    { d:'2023-04-01', p:166, pe:26.8, ev:21.0, roe:127, debt:1.65, mg:24.7, rg:'+3%',    sp:42, sn:34, sg:24, vad:0.08,  xgb:0.55, lr:0.50, rf:0.49, info:'Rebote fuerte. Vuelve zona límite sobrevaloración.' },
+    { d:'2023-07-01', p:188, pe:30.1, ev:23.8, roe:135, debt:1.70, mg:25.3, rg:'+4%',    sp:43, sn:34, sg:23, vad:0.10,  xgb:0.61, lr:0.54, rf:0.51, info:'Rally IA beneficia a AAPL. Sobrevaloración regresa.' },
+    { d:'2023-10-01', p:171, pe:27.4, ev:21.3, roe:130, debt:1.68, mg:25.0, rg:'+3%',    sp:41, sn:35, sg:24, vad:0.07,  xgb:0.57, lr:0.52, rf:0.50, info:'Corrección otoño. Señal moderada.' },
+    { d:'2024-01-01', p:185, pe:29.5, ev:23.1, roe:138, debt:1.71, mg:26.0, rg:'+6%',    sp:42, sn:35, sg:23, vad:0.08,  xgb:0.62, lr:0.55, rf:0.52, info:'Inicio 2024 optimista. Sobrevaloración clara.' },
+    { d:'2024-04-01', p:171, pe:27.0, ev:21.5, roe:134, debt:1.69, mg:25.5, rg:'+5%',    sp:40, sn:36, sg:24, vad:0.06,  xgb:0.58, lr:0.52, rf:0.50, info:'Corrección Q1. Señal alta pero bajando.' },
+    { d:'2024-07-01', p:210, pe:33.5, ev:26.0, roe:145, debt:1.74, mg:26.8, rg:'+7%',    sp:44, sn:34, sg:22, vad:0.12,  xgb:0.67, lr:0.58, rf:0.53, info:'Máximo 2024. Sobrevaloración en máximo del período.' },
+    { d:'2024-10-01', p:225, pe:35.1, ev:27.4, roe:147, debt:1.73, mg:26.5, rg:'+6%',    sp:42, sn:35, sg:23, vad:0.09,  xgb:0.64, lr:0.56, rf:0.52, info:'Zona de máximos. Fundamentos sólidos pero precio muy exigente.' },
+    { d:'2025-01-01', p:242, pe:37.2, ev:29.0, roe:149, debt:1.75, mg:26.2, rg:'+4%',    sp:40, sn:36, sg:24, vad:0.07,  xgb:0.68, lr:0.59, rf:0.53, info:'Inicio 2025 con valoración máxima del análisis.' },
+    { d:'2025-03-01', p:227, pe:34.8, ev:27.1, roe:147, debt:1.73, mg:25.3, rg:'+6%',    sp:38, sn:37, sg:25, vad:0.05,  xgb:0.61, lr:0.54, rf:0.51, info:'Corrección leve. Sigue sobrevalorada según los tres modelos.' },
+  ],
+  MSFT: [
+    { d:'2020-01-01', p:160, pe:28.0, ev:21.0, roe:33,  debt:0.62, mg:31.0, rg:'+14%',   sp:44, sn:34, sg:22, vad:0.05, xgb:0.45, lr:0.44, rf:0.46, info:'Valoración justa para su crecimiento.' },
+    { d:'2020-04-01', p:152, pe:26.5, ev:20.1, roe:31,  debt:0.58, mg:30.5, rg:'+15%',   sp:40, sn:35, sg:25, vad:0.03, xgb:0.42, lr:0.42, rf:0.44, info:'COVID apenas afecta. Nube y Teams disparan.' },
+    { d:'2020-07-01', p:200, pe:34.0, ev:26.0, roe:38,  debt:0.50, mg:33.0, rg:'+13%',   sp:50, sn:31, sg:19, vad:0.14, xgb:0.58, lr:0.52, rf:0.50, info:'Rally post-COVID. Primera señal de sobrevaloración.' },
+    { d:'2020-10-01', p:210, pe:33.5, ev:25.5, roe:38,  debt:0.48, mg:32.5, rg:'+12%',   sp:49, sn:31, sg:20, vad:0.13, xgb:0.57, lr:0.51, rf:0.49, info:'Sobrevalorada pero fundamentos lo justifican parcialmente.' },
+    { d:'2021-01-01', p:232, pe:36.5, ev:28.0, roe:40,  debt:0.43, mg:33.5, rg:'+17%',   sp:51, sn:30, sg:19, vad:0.16, xgb:0.62, lr:0.55, rf:0.51, info:'Azure crece >50%. Sobrevaloración justificada por crecimiento.' },
+    { d:'2021-04-01', p:252, pe:37.0, ev:28.5, roe:41,  debt:0.40, mg:34.0, rg:'+19%',   sp:52, sn:30, sg:18, vad:0.18, xgb:0.63, lr:0.56, rf:0.52, info:'Resultados récord. Pendiente la adquisición Nuance.' },
+    { d:'2021-07-01', p:286, pe:38.5, ev:29.5, roe:42,  debt:0.37, mg:35.0, rg:'+21%',   sp:51, sn:31, sg:18, vad:0.17, xgb:0.65, lr:0.57, rf:0.52, info:'Máximo previo a Activision. Sobrevaloración elevada.' },
+    { d:'2021-10-01', p:311, pe:40.0, ev:30.8, roe:44,  debt:0.35, mg:36.0, rg:'+22%',   sp:52, sn:30, sg:18, vad:0.20, xgb:0.67, lr:0.58, rf:0.53, info:'Máximo histórico 2021. Mayor sobrevaloración del período.' },
+    { d:'2022-01-01', p:296, pe:37.0, ev:28.5, roe:43,  debt:0.36, mg:35.5, rg:'+20%',   sp:49, sn:32, sg:19, vad:0.16, xgb:0.63, lr:0.56, rf:0.52, info:'Corrección tecno. Sigue cara pero baja tensión.' },
+    { d:'2022-04-01', p:280, pe:33.5, ev:26.0, roe:41,  debt:0.37, mg:34.8, rg:'+18%',   sp:46, sn:33, sg:21, vad:0.12, xgb:0.59, lr:0.53, rf:0.50, info:'Subida tipos presiona a las tecnológicas.' },
+    { d:'2022-07-01', p:255, pe:28.0, ev:22.5, roe:38,  debt:0.38, mg:33.0, rg:'+12%',   sp:43, sn:34, sg:23, vad:0.08, xgb:0.53, lr:0.50, rf:0.49, info:'Zona neutral. Corrección normaliza valoración.' },
+    { d:'2022-10-01', p:232, pe:24.5, ev:19.8, roe:35,  debt:0.39, mg:31.5, rg:'+11%',   sp:39, sn:36, sg:25, vad:0.04, xgb:0.47, lr:0.47, rf:0.47, info:'Mínimo ciclo 2022. Zona atractiva históricamente.' },
+    { d:'2023-01-01', p:240, pe:26.0, ev:20.5, roe:36,  debt:0.38, mg:31.8, rg:'+7%',    sp:42, sn:34, sg:24, vad:0.09, xgb:0.52, lr:0.49, rf:0.48, info:'ChatGPT/Copilot cambia narrativa. Inversores anticipan.' },
+    { d:'2023-04-01', p:288, pe:32.0, ev:25.0, roe:38,  debt:0.37, mg:33.2, rg:'+10%',   sp:48, sn:32, sg:20, vad:0.15, xgb:0.61, lr:0.54, rf:0.51, info:'Prima IA entra en precio. Sobrevaloración regresa.' },
+    { d:'2023-07-01', p:337, pe:37.5, ev:29.0, roe:40,  debt:0.36, mg:34.5, rg:'+12%',   sp:50, sn:31, sg:19, vad:0.17, xgb:0.66, lr:0.57, rf:0.52, info:'Rally IA. Copilot integrado en Office 365.' },
+    { d:'2023-10-01', p:329, pe:36.0, ev:28.0, roe:39,  debt:0.36, mg:34.0, rg:'+13%',   sp:48, sn:32, sg:20, vad:0.15, xgb:0.64, lr:0.56, rf:0.52, info:'Consolidación. Adquisición Activision completada.' },
+    { d:'2024-01-01', p:374, pe:38.5, ev:30.0, roe:41,  debt:0.35, mg:35.2, rg:'+16%',   sp:51, sn:30, sg:19, vad:0.19, xgb:0.68, lr:0.59, rf:0.53, info:'Inicio 2024 con momentum IA. Máxima sobrevaloración.' },
+    { d:'2024-04-01', p:415, pe:40.0, ev:31.5, roe:42,  debt:0.35, mg:35.5, rg:'+17%',   sp:52, sn:29, sg:19, vad:0.21, xgb:0.70, lr:0.60, rf:0.54, info:'Máximo histórico. Azure+OpenAI impulsan valoración.' },
+    { d:'2024-07-01', p:446, pe:37.0, ev:29.5, roe:41,  debt:0.35, mg:36.0, rg:'+15%',   sp:50, sn:30, sg:20, vad:0.18, xgb:0.67, lr:0.58, rf:0.53, info:'Trimestre récord. Inversores empiezan a dudar del ritmo.' },
+    { d:'2024-10-01', p:430, pe:35.5, ev:28.0, roe:40,  debt:0.36, mg:35.5, rg:'+16%',   sp:49, sn:31, sg:20, vad:0.16, xgb:0.65, lr:0.57, rf:0.52, info:'Ligera corrección. Sigue cara pero crece al ritmo.' },
+    { d:'2025-01-01', p:424, pe:35.0, ev:27.5, roe:39,  debt:0.36, mg:35.2, rg:'+16%',   sp:48, sn:32, sg:20, vad:0.16, xgb:0.64, lr:0.57, rf:0.52, info:'2025 arranca con valoración exigente pero sólida.' },
+    { d:'2025-03-01', p:388, pe:32.5, ev:26.0, roe:38,  debt:0.36, mg:35.8, rg:'+17%',   sp:47, sn:32, sg:21, vad:0.14, xgb:0.61, lr:0.55, rf:0.51, info:'Corrección Q1 2025. Sigue sobrevalorada según modelos.' },
+  ],
+  AMZN: [
+    { d:'2020-01-01', p:95,  pe:82, ev:27, roe:8,  debt:0.95, mg:4.1,  rg:'+21%',  sp:38,sn:40,sg:22, vad:-0.01, xgb:0.40, lr:0.43, rf:0.45, info:'Valoración históricamente alta pero AWS crece >30%.' },
+    { d:'2020-04-01', p:108, pe:90, ev:30, roe:9,  debt:0.90, mg:4.4,  rg:'+26%',  sp:40,sn:38,sg:22, vad:0.03,  xgb:0.43, lr:0.44, rf:0.46, info:'COVID dispara el e-commerce. Crecimiento compensa PE.' },
+    { d:'2020-07-01', p:155, pe:120,ev:38, roe:14, debt:0.82, mg:6.3,  rg:'+40%',  sp:44,sn:36,sg:20, vad:0.08,  xgb:0.50, lr:0.47, rf:0.48, info:'Trimestre récord. PE extremo pero justificado por el boom.' },
+    { d:'2020-10-01', p:165, pe:88, ev:32, roe:16, debt:0.78, mg:6.5,  rg:'+37%',  sp:43,sn:37,sg:20, vad:0.07,  xgb:0.48, lr:0.46, rf:0.47, info:'PE baja porque beneficios suben más que el precio.' },
+    { d:'2021-01-01', p:165, pe:72, ev:28, roe:18, debt:0.72, mg:6.8,  rg:'+44%',  sp:42,sn:38,sg:20, vad:0.06,  xgb:0.45, lr:0.45, rf:0.46, info:'Inicio 2021. Valoración elevada pero crecimiento justifica.' },
+    { d:'2021-04-01', p:170, pe:62, ev:25, roe:20, debt:0.67, mg:7.1,  rg:'+44%',  sp:41,sn:38,sg:21, vad:0.05,  xgb:0.43, lr:0.44, rf:0.46, info:'Escisión AWS. Crece la rentabilidad.' },
+    { d:'2021-07-01', p:174, pe:58, ev:23, roe:22, debt:0.62, mg:7.4,  rg:'+27%',  sp:40,sn:39,sg:21, vad:0.04,  xgb:0.41, lr:0.43, rf:0.45, info:'Desaceleración post-COVID. PE baja. Zona neutra.' },
+    { d:'2021-10-01', p:175, pe:55, ev:22, roe:23, debt:0.60, mg:7.8,  rg:'+15%',  sp:39,sn:40,sg:21, vad:0.03,  xgb:0.40, lr:0.43, rf:0.45, info:'Año estable. PE baja, crece menos. Zona atractiva.' },
+    { d:'2022-01-01', p:170, pe:48, ev:20, roe:21, debt:0.62, mg:7.0,  rg:'+10%',  sp:37,sn:40,sg:23, vad:0.00,  xgb:0.38, lr:0.41, rf:0.44, info:'Subida tipos comprime múltiplos. Zona neutral-buena.' },
+    { d:'2022-04-01', p:130, pe:35, ev:16, roe:16, debt:0.65, mg:5.3,  rg:'+7%',   sp:34,sn:41,sg:25, vad:-0.02, xgb:0.33, lr:0.38, rf:0.42, info:'Caída fuerte. Zona de valor. Infravalorada.' },
+    { d:'2022-07-01', p:115, pe:28, ev:14, roe:12, debt:0.68, mg:4.2,  rg:'+7%',   sp:33,sn:42,sg:25, vad:-0.03, xgb:0.30, lr:0.36, rf:0.41, info:'Mínimos 2022. Mejor punto de entrada en el período.' },
+    { d:'2022-10-01', p:113, pe:25, ev:13, roe:11, debt:0.70, mg:3.8,  rg:'+15%',  sp:34,sn:41,sg:25, vad:-0.02, xgb:0.31, lr:0.37, rf:0.42, info:'Fondo del mercado. Oportunidad clara en retrospectiva.' },
+    { d:'2023-01-01', p:100, pe:82, ev:18, roe:8,  debt:0.73, mg:2.9,  rg:'+9%',   sp:35,sn:41,sg:24, vad:0.01,  xgb:0.35, lr:0.39, rf:0.43, info:'PE sube porque margen cae (problemas logísticos). Neutro.' },
+    { d:'2023-04-01', p:115, pe:66, ev:22, roe:10, debt:0.68, mg:3.7,  rg:'+9%',   sp:37,sn:40,sg:23, vad:0.04,  xgb:0.38, lr:0.41, rf:0.44, info:'Recuperación. AWS mantiene crecimiento doble dígito.' },
+    { d:'2023-07-01', p:130, pe:56, ev:21, roe:13, debt:0.62, mg:4.9,  rg:'+11%',  sp:39,sn:40,sg:21, vad:0.07,  xgb:0.42, lr:0.44, rf:0.46, info:'Margen en recuperación. Zona límite neutral/ok.' },
+    { d:'2023-10-01', p:127, pe:50, ev:20, roe:15, debt:0.59, mg:5.7,  rg:'+13%',  sp:39,sn:40,sg:21, vad:0.08,  xgb:0.43, lr:0.44, rf:0.46, info:'Resultado Q3 excepcional. AWS regresa a >30% crecimiento.' },
+    { d:'2024-01-01', p:155, pe:62, ev:22, roe:18, debt:0.57, mg:6.4,  rg:'+14%',  sp:40,sn:40,sg:20, vad:0.09,  xgb:0.45, lr:0.45, rf:0.46, info:'2024 arranca bien. Márgenes se normalizan.' },
+    { d:'2024-04-01', p:182, pe:51, ev:20, roe:21, debt:0.55, mg:8.0,  rg:'+13%',  sp:41,sn:40,sg:19, vad:0.11,  xgb:0.47, lr:0.46, rf:0.47, info:'Margen récord en Q1 2024. AWS crece +17%.' },
+    { d:'2024-07-01', p:185, pe:44, ev:18, roe:22, debt:0.54, mg:9.2,  rg:'+12%',  sp:42,sn:39,sg:19, vad:0.13,  xgb:0.48, lr:0.47, rf:0.47, info:'Eficiencia operativa visible. Zona neutra sólida.' },
+    { d:'2024-10-01', p:195, pe:43, ev:18, roe:22, debt:0.55, mg:9.8,  rg:'+11%',  sp:41,sn:40,sg:19, vad:0.12,  xgb:0.47, lr:0.46, rf:0.47, info:'Temporada resultados buena. Estabilidad en la valoración.' },
+    { d:'2025-01-01', p:223, pe:46, ev:19, roe:23, debt:0.55, mg:9.9,  rg:'+12%',  sp:40,sn:41,sg:19, vad:0.12,  xgb:0.48, lr:0.47, rf:0.47, info:'Inicio 2025. IA generativa empieza a aportar en AWS.' },
+    { d:'2025-03-01', p:198, pe:41, ev:17, roe:22, debt:0.55, mg:8.9,  rg:'+12%',  sp:38,sn:40,sg:22, vad:0.09,  xgb:0.42, lr:0.45, rf:0.48, info:'Corrección Q1 2025. Neutral según los tres modelos.' },
+  ],
+  GOOGL: [
+    { d:'2020-01-01', p:68,  pe:27,  ev:19, roe:18, debt:0.08, mg:21.2, rg:'+18%',  sp:36,sn:42,sg:22, vad:0.02, xgb:0.38, lr:0.41, rf:0.43, info:'Valoración históricamente razonable para Alphabet.' },
+    { d:'2020-04-01', p:58,  pe:22,  ev:16, roe:15, debt:0.07, mg:18.0, rg:'+13%',  sp:32,sn:42,sg:26, vad:-0.02,xgb:0.32, lr:0.37, rf:0.41, info:'Publicidad se hunde en COVID. Acción muy barata.' },
+    { d:'2020-07-01', p:75,  pe:27,  ev:19, roe:19, debt:0.07, mg:22.5, rg:'+15%',  sp:38,sn:41,sg:21, vad:0.06, xgb:0.40, lr:0.42, rf:0.44, info:'Recuperación rápida de la publicidad digital.' },
+    { d:'2020-10-01', p:78,  pe:29,  ev:21, roe:19, debt:0.07, mg:23.0, rg:'+14%',  sp:38,sn:42,sg:20, vad:0.06, xgb:0.40, lr:0.42, rf:0.44, info:'Antitrust empieza a pesar en el precio.' },
+    { d:'2021-01-01', p:88,  pe:31,  ev:22, roe:22, debt:0.07, mg:23.5, rg:'+24%',  sp:40,sn:41,sg:19, vad:0.08, xgb:0.43, lr:0.44, rf:0.45, info:'YouTube y Search récord. Zona límite.' },
+    { d:'2021-04-01', p:110, pe:32,  ev:23, roe:27, debt:0.07, mg:25.0, rg:'+62%',  sp:42,sn:40,sg:18, vad:0.10, xgb:0.46, lr:0.46, rf:0.46, info:'Trimestre explosivo. Publicidad se recupera totalmente.' },
+    { d:'2021-07-01', p:131, pe:30,  ev:22, roe:29, debt:0.07, mg:26.5, rg:'+41%',  sp:43,sn:40,sg:17, vad:0.11, xgb:0.47, lr:0.46, rf:0.46, info:'Crecimiento excepcional. Valoración todavía justa.' },
+    { d:'2021-10-01', p:141, pe:29,  ev:21, roe:30, debt:0.07, mg:27.5, rg:'+41%',  sp:43,sn:39,sg:18, vad:0.11, xgb:0.47, lr:0.46, rf:0.46, info:'Máximo 2021. EV/EBITDA contenido. Zona neutra-alta.' },
+    { d:'2022-01-01', p:145, pe:27,  ev:20, roe:30, debt:0.08, mg:26.5, rg:'+32%',  sp:41,sn:40,sg:19, vad:0.08, xgb:0.45, lr:0.45, rf:0.46, info:'Inicio 2022 optimista. Pronto llega la corrección.' },
+    { d:'2022-04-01', p:120, pe:22,  ev:17, roe:27, debt:0.08, mg:23.0, rg:'+23%',  sp:38,sn:41,sg:21, vad:0.04, xgb:0.39, lr:0.42, rf:0.44, info:'Corrección importante. Google Cloud gana peso.' },
+    { d:'2022-07-01', p:110, pe:19,  ev:15, roe:24, debt:0.08, mg:21.0, rg:'+13%',  sp:36,sn:42,sg:22, vad:0.01, xgb:0.35, lr:0.40, rf:0.43, info:'Mínimos 2022. PE históricamente bajo. Zona atractiva.' },
+    { d:'2022-10-01', p:95,  pe:17,  ev:13, roe:22, debt:0.08, mg:19.5, rg:'+6%',   sp:34,sn:43,sg:23, vad:-0.01,xgb:0.32, lr:0.38, rf:0.42, info:'Mínimo absoluto del período. Infravalorada según modelos.' },
+    { d:'2023-01-01', p:95,  pe:18,  ev:14, roe:22, debt:0.08, mg:20.0, rg:'+2%',   sp:35,sn:43,sg:22, vad:0.02, xgb:0.34, lr:0.39, rf:0.43, info:'Bard anunciado. IA entra en la narrativa de Alphabet.' },
+    { d:'2023-04-01', p:108, pe:22,  ev:16, roe:24, debt:0.08, mg:22.0, rg:'+3%',   sp:37,sn:42,sg:21, vad:0.05, xgb:0.38, lr:0.41, rf:0.44, info:'Rebote fuerte post-mínimos. Gemini en desarrollo.' },
+    { d:'2023-07-01', p:124, pe:26,  ev:18, roe:27, debt:0.08, mg:23.5, rg:'+7%',   sp:39,sn:42,sg:19, vad:0.08, xgb:0.42, lr:0.43, rf:0.45, info:'Recuperación de la publicidad. Cloud crece fuerte.' },
+    { d:'2023-10-01', p:139, pe:28,  ev:20, roe:28, debt:0.08, mg:23.8, rg:'+11%',  sp:40,sn:41,sg:19, vad:0.09, xgb:0.43, lr:0.44, rf:0.45, info:'Resultados Q3 excelentes. Zona neutra alta.' },
+    { d:'2024-01-01', p:140, pe:25,  ev:17, roe:29, debt:0.08, mg:24.0, rg:'+13%',  sp:40,sn:42,sg:18, vad:0.09, xgb:0.43, lr:0.44, rf:0.45, info:'Inicio 2024. PE comprimido por crecimiento de beneficios.' },
+    { d:'2024-04-01', p:153, pe:24,  ev:17, roe:30, debt:0.08, mg:25.0, rg:'+15%',  sp:41,sn:41,sg:18, vad:0.11, xgb:0.44, lr:0.45, rf:0.46, info:'Primer dividendo de la historia de Alphabet.' },
+    { d:'2024-07-01', p:176, pe:24,  ev:17, roe:31, debt:0.08, mg:26.0, rg:'+14%',  sp:41,sn:41,sg:18, vad:0.11, xgb:0.44, lr:0.45, rf:0.45, info:'Cloud +29%. Gemini Ultra disponible. Zona neutral sólida.' },
+    { d:'2024-10-01', p:166, pe:22,  ev:15, roe:31, debt:0.08, mg:25.5, rg:'+15%',  sp:40,sn:42,sg:18, vad:0.10, xgb:0.43, lr:0.44, rf:0.45, info:'Corrección leve. De las 5, la más justificada por fundamentales.' },
+    { d:'2025-01-01', p:191, pe:23,  ev:16, roe:32, debt:0.08, mg:26.3, rg:'+15%',  sp:39,sn:43,sg:18, vad:0.11, xgb:0.44, lr:0.45, rf:0.45, info:'2025 fuerte. Antitrust sigue pesando como riesgo.' },
+    { d:'2025-03-01', p:178, pe:22,  ev:15, roe:29, debt:0.08, mg:24.0, rg:'+14%',  sp:35,sn:42,sg:23, vad:0.07, xgb:0.38, lr:0.41, rf:0.44, info:'Corrección Q1. La más barata de las 5 según el modelo.' },
+  ],
+  NVDA: [
+    { d:'2020-01-01', p:6,   pe:35, ev:25, roe:20, debt:0.42, mg:26.0, rg:'+40%',   sp:40,sn:34,sg:26, vad:0.01, xgb:0.42, lr:0.44, rf:0.45, info:'Gaming + Data Center crecen. Valoración justa.' },
+    { d:'2020-04-01', p:8,   pe:38, ev:27, roe:22, debt:0.40, mg:27.0, rg:'+39%',   sp:38,sn:34,sg:28, vad:-0.01,xgb:0.40, lr:0.43, rf:0.44, info:'COVID poco impacto. Cloud necesita más GPUs.' },
+    { d:'2020-07-01', p:11,  pe:52, ev:36, roe:28, debt:0.38, mg:30.0, rg:'+50%',   sp:44,sn:32,sg:24, vad:0.07, xgb:0.50, lr:0.48, rf:0.48, info:'Adquisición ARM propuesta. Valoración se estira.' },
+    { d:'2020-10-01', p:13,  pe:55, ev:38, roe:30, debt:0.36, mg:31.5, rg:'+57%',   sp:45,sn:32,sg:23, vad:0.08, xgb:0.52, lr:0.49, rf:0.49, info:'Gaming récord. PE elevado pero crecimiento impresionante.' },
+    { d:'2021-01-01', p:13,  pe:47, ev:33, roe:32, debt:0.42, mg:32.5, rg:'+61%',   sp:46,sn:31,sg:23, vad:0.09, xgb:0.52, lr:0.49, rf:0.48, info:'ARM en revisión. CMP (crypto) empieza a sumar.' },
+    { d:'2021-04-01', p:16,  pe:42, ev:30, roe:36, debt:0.40, mg:34.0, rg:'+84%',   sp:47,sn:30,sg:23, vad:0.10, xgb:0.53, lr:0.50, rf:0.49, info:'Súper ciclo gaming+cripto. Beneficios explotan.' },
+    { d:'2021-07-01', p:19,  pe:44, ev:32, roe:40, debt:0.41, mg:36.0, rg:'+68%',   sp:47,sn:30,sg:23, vad:0.11, xgb:0.54, lr:0.50, rf:0.49, info:'ARM abandonado. Nuevo ciclo H100 en horizonte.' },
+    { d:'2021-10-01', p:25,  pe:52, ev:37, roe:45, debt:0.41, mg:38.5, rg:'+50%',   sp:48,sn:29,sg:23, vad:0.12, xgb:0.57, lr:0.52, rf:0.50, info:'Máximo 2021. Omniverse + Metaverso generan hype.' },
+    { d:'2022-01-01', p:27,  pe:48, ev:35, roe:43, debt:0.42, mg:37.5, rg:'+53%',   sp:46,sn:30,sg:24, vad:0.10, xgb:0.55, lr:0.51, rf:0.50, info:'Inicio 2022 fuerte antes de la gran corrección.' },
+    { d:'2022-04-01', p:22,  pe:38, ev:28, roe:37, debt:0.43, mg:34.2, rg:'+46%',   sp:43,sn:31,sg:26, vad:0.06, xgb:0.50, lr:0.48, rf:0.48, info:'Corrección empieza. Inventarios gaming se acumulan.' },
+    { d:'2022-07-01', p:17,  pe:28, ev:21, roe:30, debt:0.43, mg:29.5, rg:'+3%',    sp:40,sn:31,sg:29, vad:0.00, xgb:0.43, lr:0.45, rf:0.46, info:'Crash gaming. Inventarios altísimos. Infravalorada a futuro.' },
+    { d:'2022-10-01', p:13,  pe:18, ev:14, roe:25, debt:0.44, mg:24.0, rg:'-17%',   sp:38,sn:31,sg:31, vad:-0.03,xgb:0.35, lr:0.39, rf:0.43, info:'Mínimo histórico del análisis. ChatGPT aún no existe.' },
+    { d:'2023-01-01', p:15,  pe:22, ev:17, roe:26, debt:0.43, mg:25.0, rg:'-21%',   sp:39,sn:30,sg:31, vad:-0.02,xgb:0.37, lr:0.40, rf:0.44, info:'ChatGPT lanzado en dic 2022. Inversores empiezan a girar.' },
+    { d:'2023-04-01', p:28,  pe:45, ev:33, roe:35, debt:0.42, mg:31.0, rg:'+13%',   sp:43,sn:30,sg:27, vad:0.07, xgb:0.52, lr:0.49, rf:0.48, info:'Guidance explosivo Q1 2023. IA generativa lo cambia todo.' },
+    { d:'2023-07-01', p:45,  pe:55, ev:40, roe:55, debt:0.41, mg:40.0, rg:'+101%',  sp:47,sn:28,sg:25, vad:0.14, xgb:0.65, lr:0.57, rf:0.52, info:'Mayor subida de beneficios de la historia tech. H100 agotado.' },
+    { d:'2023-10-01', p:46,  pe:45, ev:34, roe:70, debt:0.41, mg:48.0, rg:'+206%',  sp:46,sn:28,sg:26, vad:0.13, xgb:0.67, lr:0.58, rf:0.52, info:'Crecimiento 206% YoY. PE cae pero precio sube. Euforia.' },
+    { d:'2024-01-01', p:61,  pe:42, ev:33, roe:82, debt:0.42, mg:52.0, rg:'+265%',  sp:47,sn:27,sg:26, vad:0.12, xgb:0.70, lr:0.60, rf:0.54, info:'Blackwell en camino. Mercado descuenta perfección.' },
+    { d:'2024-04-01', p:88,  pe:50, ev:40, roe:87, debt:0.41, mg:54.0, rg:'+262%',  sp:48,sn:27,sg:25, vad:0.13, xgb:0.74, lr:0.62, rf:0.55, info:'Máxima sobrevaloración del análisis. PE >50 con PE implícito astronómico.' },
+    { d:'2024-07-01', p:120, pe:56, ev:45, roe:91, debt:0.41, mg:55.0, rg:'+122%',  sp:45,sn:28,sg:27, vad:0.02, xgb:0.73, lr:0.62, rf:0.55, info:'Split 10:1. Blackwell entrega. Dudas sobre sostenibilidad.' },
+    { d:'2024-10-01', p:135, pe:53, ev:43, roe:92, debt:0.41, mg:55.8, rg:'+94%',   sp:44,sn:28,sg:28, vad:-0.03,xgb:0.72, lr:0.61, rf:0.54, info:'Crece mucho pero más lento. Expectativas extremas difíciles.' },
+    { d:'2025-01-01', p:149, pe:50, ev:41, roe:91, debt:0.41, mg:55.0, rg:'+78%',   sp:42,sn:28,sg:30, vad:-0.04,xgb:0.73, lr:0.61, rf:0.54, info:'DeepSeek genera miedo. NVDA cae -17% en un día en enero.' },
+    { d:'2025-03-01', p:115, pe:43, ev:36, roe:88, debt:0.42, mg:54.0, rg:'+69%',   sp:40,sn:29,sg:31, vad:-0.06,xgb:0.68, lr:0.58, rf:0.53, info:'Corrección aranceles Q1 2025. Sigue sobrevalorada según XGBoost.' },
+  ]
+};
+
+// ─── STATE ─────────────────────────────────────────────────────────────────
+let currentTicker = 'AAPL';
+let currentDate = '2024-06-30';
+let priceChart = null, sentChart = null, vaderChart = null;
+
+// ─── INTERPOLATION ─────────────────────────────────────────────────────────
+function getSnapshot(ticker, dateStr) {
+  const snaps = SNAPSHOTS[ticker];
+  const ts = new Date(dateStr).getTime();
+  // Before first
+  if (ts <= new Date(snaps[0].d).getTime()) return { ...snaps[0], exact: false };
+  // After last
+  if (ts >= new Date(snaps[snaps.length-1].d).getTime()) return { ...snaps[snaps.length-1], exact: false };
+  // Find bracket
+  for (let i = 0; i < snaps.length - 1; i++) {
+    const t0 = new Date(snaps[i].d).getTime();
+    const t1 = new Date(snaps[i+1].d).getTime();
+    if (ts >= t0 && ts <= t1) {
+      const ratio = (ts - t0) / (t1 - t0);
+      const lerp = (a, b) => +(a + (b - a) * ratio).toFixed(2);
+      const lerpI = (a, b) => Math.round(a + (b - a) * ratio);
+      return {
+        d: dateStr,
+        p:    lerp(snaps[i].p,    snaps[i+1].p),
+        pe:   lerp(snaps[i].pe,   snaps[i+1].pe),
+        ev:   lerp(snaps[i].ev,   snaps[i+1].ev),
+        roe:  lerp(snaps[i].roe,  snaps[i+1].roe),
+        debt: lerp(snaps[i].debt, snaps[i+1].debt),
+        mg:   lerp(snaps[i].mg,   snaps[i+1].mg),
+        rg:   ratio < 0.5 ? snaps[i].rg : snaps[i+1].rg,
+        sp:   lerpI(snaps[i].sp,  snaps[i+1].sp),
+        sn:   lerpI(snaps[i].sn,  snaps[i+1].sn),
+        sg:   lerpI(snaps[i].sg,  snaps[i+1].sg),
+        vad:  lerp(snaps[i].vad,  snaps[i+1].vad),
+        xgb:  lerp(snaps[i].xgb,  snaps[i+1].xgb),
+        lr:   lerp(snaps[i].lr,   snaps[i+1].lr),
+        rf:   lerp(snaps[i].rf,   snaps[i+1].rf),
+        info: ratio < 0.5 ? snaps[i].info : snaps[i+1].info,
+        exact: false,
+      };
+    }
+  }
+  return { ...snaps[snaps.length-1], exact: false };
+}
+
+function verdictFromProb(p) {
+  if (p >= 0.55) return 'Sobrevalorada';
+  if (p >= 0.40) return 'Neutral';
+  return 'Infravalorada';
+}
+
+// ─── UI ────────────────────────────────────────────────────────────────────
+function selectTicker(ticker, el) {
+  currentTicker = ticker;
+  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+  el.classList.add('active');
+  render();
+}
+
+// Two-way sync: date input → slider, slider → date input
+// Slider range: day offset from 2020-01-01 (0) to 2025-03-31 (1916)
+const SLIDER_ORIGIN = new Date('2020-01-01').getTime();
+const SLIDER_END    = new Date('2025-03-31').getTime();
+
+function dateToSlider(dateStr) {
+  const ms = new Date(dateStr + 'T00:00:00').getTime();
+  return Math.round((ms - SLIDER_ORIGIN) / (1000 * 60 * 60 * 24));
+}
+function sliderToDate(val) {
+  const ms = SLIDER_ORIGIN + parseInt(val) * 24 * 60 * 60 * 1000;
+  return new Date(ms).toISOString().split('T')[0];
+}
+
+function onDateFromPicker() {
+  currentDate = document.getElementById('datePicker').value;
+  document.getElementById('dateSlider').value = dateToSlider(currentDate);
+  render();
+}
+function onDateFromSlider(val) {
+  currentDate = sliderToDate(val);
+  document.getElementById('datePicker').value = currentDate;
+  render();
+}
+// keep backwards compat
+function onDateChange() { onDateFromPicker(); }
+
+function render() {
+  const sn = getSnapshot(currentTicker, currentDate);
+  const v = verdictFromProb(sn.xgb);
+  const over = v === 'Sobrevalorada';
+  const under = v === 'Infravalorada';
+
+  // Format date nicely
+  const d = new Date(currentDate + 'T00:00:00');
+  const fmt = d.toLocaleDateString('es-ES', { day:'numeric', month:'long', year:'numeric' });
+  document.getElementById('date-hint').textContent = `Analizando: ${fmt}`;
+
+  // Verdict banner
+  const banner = document.getElementById('verdict-banner');
+  banner.className = 'verdict-banner ' + (over ? 'over' : (under ? 'ok' : 'ok'));
+  document.getElementById('verdict-main').textContent =
+    over ? '⚠ Acción sobrevalorada en esta fecha' :
+    under ? '✓ Acción infravalorada en esta fecha' :
+    '= Acción en zona neutral en esta fecha';
+  document.getElementById('verdict-detail').textContent = sn.info;
+  document.getElementById('verdict-prob').textContent = Math.round(sn.xgb * 100) + '%';
+
+  // Summary
+  const prevSn = getSnapshot(currentTicker, new Date(new Date(currentDate).getTime() - 90*24*3600*1000).toISOString().split('T')[0]);
+  const pChange = ((sn.p - prevSn.p) / prevSn.p * 100).toFixed(1);
+  document.getElementById('summary-cards').innerHTML = `
+    <div class="metric-card">
+      <div class="metric-label">Precio en la fecha</div>
+      <div class="metric-value">$${sn.p.toFixed(1)}</div>
+      <div class="metric-sub"><span class="metric-delta ${pChange>=0?'delta-pos':'delta-neg'}">${pChange>=0?'+':''}${pChange}%</span> vs 3 meses antes</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-label">P/E ratio</div>
+      <div class="metric-value">${sn.pe.toFixed(1)}x</div>
+      <div class="metric-sub">Precio / Beneficio</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-label">Margen neto</div>
+      <div class="metric-value">${sn.mg.toFixed(1)}%</div>
+      <div class="metric-sub">Rentabilidad operativa</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-label">Sentimiento</div>
+      <div class="metric-value">${sn.vad >= 0 ? '+' : ''}${sn.vad.toFixed(2)}</div>
+      <div class="metric-sub">Score VADER promedio</div>
+    </div>
+  `;
+
+  // Ratios
+  document.getElementById('ratio-grid').innerHTML = `
+    <div class="ratio-item"><div class="ratio-name">P/E ratio</div><div class="ratio-val">${sn.pe.toFixed(1)}x</div><div class="ratio-note">Precio sobre beneficio</div></div>
+    <div class="ratio-item"><div class="ratio-name">EV/EBITDA</div><div class="ratio-val">${sn.ev.toFixed(1)}x</div><div class="ratio-note">Valor empresa / EBITDA</div></div>
+    <div class="ratio-item"><div class="ratio-name">ROE</div><div class="ratio-val">${sn.roe.toFixed(1)}%</div><div class="ratio-note">Retorno sobre equity</div></div>
+    <div class="ratio-item"><div class="ratio-name">Deuda / Equity</div><div class="ratio-val">${sn.debt.toFixed(2)}</div><div class="ratio-note">Apalancamiento</div></div>
+    <div class="ratio-item"><div class="ratio-name">Margen neto</div><div class="ratio-val">${sn.mg.toFixed(1)}%</div><div class="ratio-note">Rentabilidad neta</div></div>
+    <div class="ratio-item"><div class="ratio-name">Crec. ingresos</div><div class="ratio-val">${sn.rg}</div><div class="ratio-note">Variación YoY</div></div>
+  `;
+
+  // Model rows
+  const models = [
+    { name:'XGBoost', badge:'badge-best', label:'Mejor modelo', sub:'Gradient Boosting · scale_pos_weight=1.43', roc:'0.643', prob: sn.xgb, color:'#378ADD' },
+    { name:'Reg. Logística', badge:'badge-mid', label:'Modelo base', sub:'class_weight=balanced · L2', roc:'0.581', prob: sn.lr, color:'#EF9F27' },
+    { name:'Random Forest', badge:'badge-low', label:'Bajo rendimiento', sub:'100 estimadores · max_depth=5', roc:'0.504', prob: sn.rf, color:'#888780' },
+  ];
+  document.getElementById('model-rows').innerHTML = models.map(m => {
+    const mv = verdictFromProb(m.prob);
+    const pct = Math.round(m.prob * 100);
+    return `
+    <div class="model-row">
+      <div style="min-width:200px;">
+        <div class="model-name">${m.name} <span class="model-badge ${m.badge}">${m.label}</span></div>
+        <div class="model-sub">${m.sub}</div>
+      </div>
+      <div style="flex:1; padding-left:1.5rem;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+          <span style="font-size:13px; color:var(--text-sec);">Prob. sobrevaloración en ${fmt}</span>
+          <span style="font-size:18px; font-weight:700; color:var(--text);">${pct}% · <span style="font-size:13px; font-weight:500;">${mv}</span></span>
+        </div>
+        <div class="prob-bar-wrap">
+          <div class="prob-bar-track">
+            <div class="prob-bar-fill" style="width:${pct}%; background:${m.color};"></div>
+          </div>
+        </div>
+        <div style="display:flex; justify-content:space-between; margin-top:4px; font-size:10px; color:var(--text-ter);">
+          <span>0% Infravalorada</span><span>40% Neutral</span><span>55% Sobrevalorada</span><span>100%</span>
+        </div>
+      </div>
+    </div>`;
+  }).join('');
+
+  renderPriceChart(sn);
+  renderSentChart(sn);
+  renderVaderChart(sn);
+}
+
+function renderPriceChart(sn) {
+  const snaps = SNAPSHOTS[currentTicker];
+  const allLabels = snaps.map(s => s.d.slice(0,7));
+  const allPrices = snaps.map(s => s.p);
+
+  // Find where selected date falls
+  const selIdx = allLabels.findIndex(l => currentDate.startsWith(l)) !== -1
+    ? allLabels.findIndex(l => currentDate.startsWith(l))
+    : allLabels.reduce((best, l, i) => (l <= currentDate.slice(0,7) ? i : best), 0);
+
+  if (priceChart) priceChart.destroy();
+  priceChart = new Chart(document.getElementById('priceChart'), {
+    type: 'line',
+    data: {
+      labels: allLabels,
+      datasets: [
+        {
+          label: 'Precio ($)',
+          data: allPrices,
+          borderColor: '#378ADD',
+          backgroundColor: 'rgba(55,138,221,0.06)',
+          borderWidth: 2,
+          pointRadius: 3,
+          pointBackgroundColor: allLabels.map((_, i) => i === selIdx ? '#E05A00' : '#378ADD'),
+          pointRadius: allLabels.map((_, i) => i === selIdx ? 7 : 3),
+          tension: 0.35,
+          fill: true,
+        }
+      ]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        annotation: {},
+        tooltip: {
+          callbacks: { label: ctx => '$' + ctx.parsed.y }
+        }
+      },
+      scales: {
+        x: { grid: { color:'rgba(128,128,128,0.1)' }, ticks: { font:{size:10}, maxRotation:40, maxTicksLimit:10 } },
+        y: { grid: { color:'rgba(128,128,128,0.1)' }, ticks: { font:{size:11}, callback: v => '$'+v } }
+      }
+    }
+  });
+}
+
+function renderSentChart(sn) {
+  if (sentChart) sentChart.destroy();
+  sentChart = new Chart(document.getElementById('sentChart'), {
+    type: 'bar',
+    data: {
+      labels: ['Positivo', 'Neutro', 'Negativo'],
+      datasets: [{ data:[sn.sp, sn.sn, sn.sg], backgroundColor:['#639922','#888780','#A32D2D'], borderRadius:5, borderSkipped:false }]
+    },
+    options: {
+      responsive:true, maintainAspectRatio:false,
+      plugins:{ legend:{display:false} },
+      scales:{
+        x:{ grid:{display:false}, ticks:{font:{size:11}} },
+        y:{ grid:{color:'rgba(128,128,128,0.1)'}, ticks:{font:{size:11}, callback:v=>v+'%'}, max:65 }
+      }
+    }
+  });
+  document.getElementById('sent-legend').innerHTML =
+    `<span><span class="legend-dot" style="background:#639922;"></span>Positivo ${sn.sp}%</span>
+     <span><span class="legend-dot" style="background:#888780;"></span>Neutro ${sn.sn}%</span>
+     <span><span class="legend-dot" style="background:#A32D2D;"></span>Negativo ${sn.sg}%</span>`;
+}
+
+function renderVaderChart(sn) {
+  // Only show years up to selected date
+  const selYear = parseInt(currentDate.slice(0,4));
+  const labels = ['2020','2021','2022','2023','2024','2025'].filter(y => parseInt(y) <= selYear);
+
+  // Get average vader per year from snapshots up to date
+  const vaderByYear = {};
+  SNAPSHOTS[currentTicker].forEach(s => {
+    const y = s.d.slice(0,4);
+    if (!vaderByYear[y]) vaderByYear[y] = [];
+    if (s.d <= currentDate) vaderByYear[y].push(s.vad);
+  });
+  const vaderData = labels.map(y => {
+    const arr = vaderByYear[y] || [];
+    return arr.length ? +(arr.reduce((a,b)=>a+b,0)/arr.length).toFixed(3) : null;
+  });
+
+  if (vaderChart) vaderChart.destroy();
+  vaderChart = new Chart(document.getElementById('vaderChart'), {
+    type: 'bar',
+    data: {
+      labels,
+      datasets:[{
+        label:'VADER',
+        data: vaderData,
+        backgroundColor: vaderData.map(v => v==null ? 'transparent' : v>=0?'rgba(99,153,34,0.75)':'rgba(163,45,45,0.75)'),
+        borderRadius:5, borderSkipped:false,
+      }]
+    },
+    options:{
+      responsive:true, maintainAspectRatio:false,
+      plugins:{legend:{display:false}},
+      scales:{
+        x:{ grid:{display:false}, ticks:{font:{size:11}} },
+        y:{ grid:{color:'rgba(128,128,128,0.1)'}, ticks:{font:{size:11}, callback:v=>v.toFixed(2)}, min:-0.12, max:0.28 }
+      }
+    }
+  });
+}
+
+// ─── INIT ──────────────────────────────────────────────────────────────────
+render();
+</script>
+</body>
+</html>
